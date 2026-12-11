@@ -1,0 +1,74 @@
+# Real World Setup for Blender
+
+A Blender 5.3 add-on that sets a scene up with real-world values: real units at true scale, a camera set like a real one, and lights given in the numbers on a bulb's box or a light meter.
+
+**Status:** v0.1.1 (draft). Tested on Blender 5.3.1 (Windows), headless, and cross-checked by an outside review ([evidence](evidence/2026-12-11-gemini-crosscheck.md)).
+
+## Install
+
+Build the package, then in Blender go to *Edit > Preferences > Get Extensions > Install from Disk*:
+
+```
+blender --command extension build --source-dir real_world --output-dir dist
+```
+
+Then open the sidebar in the 3D viewport (N) and choose the **Real World** tab.
+
+## What it sets
+
+| Section | Sets | Real-world value |
+|---|---|---|
+| **Units** | Metric, **scale 1.0**, kg, seconds, Celsius. Lengths shown in mm, cm or m. Viewport and camera clip range to suit. | 1 Blender unit is always 1 metre, so lights, physics and depth of field behave at true size. Only the displayed unit changes. |
+| **Camera** | Sensor size, focal length in mm, f-stop with depth of field on, focus distance | Full frame 36 x 24 mm, APS-C, Micro Four Thirds, 1 inch, Super 35 |
+| **Exposure** | AgX view, sRGB display, and exposure worked out from f-stop, shutter and ISO | The exposure a light meter would pick for that camera setting |
+| **Sun** | Strength from **lux**, colour from **kelvin**, the real sun's 0.53 degree size | Clear midday about 100,000 lux, hazy 50,000, overcast 10,000, sunrise 400 |
+| **Lamps** | Power from **lumens**, colour from **kelvin**, on selected point, spot and area lights | 800 lm is about a 60 W incandescent bulb. Warm white 2700 K, neutral 4000 K, daylight 6500 K |
+
+**Presets:** *Product (mm)*, 100 mm lens, f/11, 1/125, ISO 100. *Interior (m)*, 24 mm, f/5.6, 1/60, ISO 800. *Exterior, sunny (m)*, 35 mm, f/11, 1/250, ISO 100, with a 100,000 lux sun at 5500 K.
+
+## The maths, and its assumptions
+
+All in [real_world/physics.py](real_world/physics.py), with no Blender code in it.
+
+- **Lux and lumens to Blender's units:** Blender's light units are radiometric: W/m² for the sun, radiant watts for other lights. Real values are photometric. The conversion used is **683 lm/W**: sun strength = lux / 683, and lamp power = lumens / 683.
+  - **Why 683, not daylight's real efficacy of about 100 lm/W?** Because it matches Blender's own physical sky. Measured in 5.3.1, a clear sky with the sun 60° up puts about 135 W/m² on the ground. Real ground light then is about 100,000 lux, so Blender's sky works out at about **740 lm/W**. With 683, a sun from this add-on sits within about a tenth of a stop of Blender's sky. With 100 lm/W it would be nearly 3 stops brighter.
+  - The factor cancels out anyway between the lights and the exposure, so scenes lit only by this add-on render correctly either way.
+- **Spot lights:** Blender treats a spot as a point light with a mask, so its power is what it would give out in every direction. A real spot puts all its lumens into the cone, so power is scaled up by sphere / cone, `2 / (1 - cos(cone / 2))`. It's then divided by `1 - blend / 2`, to make up for the light Blender's soft edge (`spot_blend`) takes away.
+- **Exposure:** EV100 = log2(f² / t) - log2(ISO / 100). Blender exposure = log2(683 x 0.18 x 100 / 12.5) - EV100, about **9.94 - EV100**. That's a reflected-light meter (K = 12.5): a surface the meter reads comes out as 0.18 in scene-linear, which AgX then shows as middle grey.
+
+**Checked by real renders in Cycles.**
+- [tests/render_check.py](tests/render_check.py) puts an 18% grey card under a 100,000 lux sun. It renders at 8.398 scene-linear against 8.389 predicted, and comes out at 0.1802 after exposure, against 0.18.
+- [tests/light_check.py](tests/light_check.py) measures the light landing on a floor from each lamp type, set to 1,000 lumens. Against the maths:
+
+| Light | Measured / expected |
+|---|---|
+| Point | 1.000 |
+| Spot, hard edge | 0.995 |
+| Spot, default soft edge | 0.997 |
+| Area, normalised | 1.001 |
+
+  Colour temperature (2700, 5500 and 6500 K) doesn't change brightness (1.000).
+
+## Limits
+
+- No sky or world lighting yet: a sunny exterior gets the sun, but not the blue sky's extra light, so shadows render black. Add a sky yourself.
+- Lamp colour uses Blender's colour temperature. The bulb's real spectrum and its colour rendering index aren't modelled.
+- Shutter speed and ISO only set exposure. They don't change motion blur or noise.
+- Tested on Blender 5.3.1 only, so the manifest asks for 5.3 or later.
+- Undo puts the scene's units back, but not the viewport clip range. Blender keeps that with the screen, outside scene undo.
+- If a light has its own node tree, the strength in that tree multiplies the power set here.
+
+## Test it
+
+```
+python -m unittest discover -s tests
+blender --background --factory-startup --python tests/blender_check.py
+blender --background --factory-startup --python tests/render_check.py
+blender --background --factory-startup --python tests/light_check.py
+```
+
+The first runs without Blender: it checks the conversions against known reference points. The second registers the add-on, runs every button, and checks what Blender ends up holding. The last two render in Cycles and compare what lands on a surface with the maths.
+
+## Licence
+
+MIT for code, CC BY 4.0 for everything else. See [LICENSE](LICENSE).

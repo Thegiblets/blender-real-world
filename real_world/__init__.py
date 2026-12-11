@@ -1,0 +1,268 @@
+"""Real World Setup: real units, camera settings and light values for Blender.
+
+Sidebar (N) > Real World. Scale always stays 1.0, so 1 Blender unit is 1 metre
+and lights and physics behave at real size; only the displayed unit changes.
+"""
+
+import math
+
+import bpy
+from bpy.props import EnumProperty, FloatProperty, PointerProperty
+
+from . import physics
+
+UNIT_ITEMS = [("MILLIMETERS", "Millimetres", "Small objects and products"),
+              ("CENTIMETERS", "Centimetres", "Furniture and props"),
+              ("METERS", "Metres", "Rooms, buildings, landscapes")]
+SENSOR_ITEMS = [(k, k.replace("_", " ").title(), f"{w} x {h} mm") for k, (w, h) in physics.SENSORS.items()]
+PRESET_ITEMS = [(k, v[0], "") for k, v in physics.PRESETS.items()]
+
+
+class RealWorldSettings(bpy.types.PropertyGroup):
+    preset: EnumProperty(name="Preset", items=PRESET_ITEMS, default="INTERIOR")
+    length_unit: EnumProperty(name="Show lengths in", items=UNIT_ITEMS, default="METERS")
+    sensor: EnumProperty(name="Sensor", items=SENSOR_ITEMS, default="FULL_FRAME")
+    focal_mm: FloatProperty(name="Focal length", default=35.0, min=1.0, max=5000.0, unit="CAMERA")
+    f_number: FloatProperty(name="Aperture (f/)", default=8.0, min=0.5, max=128.0)
+    shutter: FloatProperty(name="Shutter 1/", default=125.0, min=0.001, max=100000.0,
+                           description="Shutter speed as a fraction of a second: 125 means 1/125 s")
+    iso: FloatProperty(name="ISO", default=100.0, min=1.0, max=409600.0)
+    focus_m: FloatProperty(name="Focus distance", default=3.0, min=0.001, max=100000.0, unit="LENGTH",
+                           description="Where the lens is focused. With a real f-stop, the rest goes soft")
+    sun_lux: FloatProperty(name="Sun (lux)", default=100000.0, min=0.0, max=200000.0,
+                           description="Clear midday sun about 100,000; hazy 50,000; overcast 10,000; sunrise 400")
+    sun_kelvin: FloatProperty(name="Sun colour (K)", default=5500.0, min=1000.0, max=20000.0)
+    lamp_lumens: FloatProperty(name="Lamp (lumens)", default=800.0, min=0.0, max=1000000.0,
+                               description="From the bulb's box: 800 lm is about a 60 W incandescent bulb")
+    lamp_kelvin: FloatProperty(name="Lamp colour (K)", default=2700.0, min=1000.0, max=20000.0,
+                               description="Warm white 2700, neutral 4000, daylight 6500")
+
+    @property
+    def ev(self):
+        return physics.ev100(self.f_number, 1.0 / self.shutter, self.iso)
+
+
+def _settings(context):
+    return context.scene.real_world
+
+
+def apply_units(scene, unit):
+    u = scene.unit_settings
+    u.system = "METRIC"
+    u.scale_length = 1.0
+    u.length_unit = unit
+    u.mass_unit = "KILOGRAMS"
+    u.time_unit = "SECONDS"
+    u.temperature_unit = "CELSIUS"
+    start, end = physics.CLIP[unit]
+    for screen in bpy.data.screens:
+        for area in screen.areas:
+            for space in area.spaces:
+                if space.type == "VIEW_3D":
+                    space.clip_start, space.clip_end = start, end
+    return start, end
+
+
+def active_camera(context):
+    """The scene camera, made if there isn't one. Refuses a scene camera that isn't a camera."""
+    scene = context.scene
+    if scene.camera is not None and scene.camera.type != "CAMERA":
+        raise ValueError(f"The scene camera '{scene.camera.name}' is a {scene.camera.type.lower()}, not a camera")
+    if scene.camera is None:
+        data = bpy.data.cameras.new("Camera")
+        cam = bpy.data.objects.new("Camera", data)
+        scene.collection.objects.link(cam)
+        cam.location = (7.0, -7.0, 5.0)
+        cam.rotation_euler = (math.radians(63.0), 0.0, math.radians(45.0))
+        scene.camera = cam
+    return scene.camera
+
+
+def apply_camera(context, s):
+    scene = context.scene
+    cam = active_camera(context).data
+    cam.lens_unit = "MILLIMETERS"
+    cam.sensor_fit = "HORIZONTAL"
+    cam.sensor_width, cam.sensor_height = physics.SENSORS[s.sensor]
+    cam.lens = s.focal_mm
+    cam.dof.use_dof = True
+    cam.dof.aperture_fstop = s.f_number
+    cam.dof.focus_object = None
+    cam.dof.focus_distance = s.focus_m
+    cam.clip_start, cam.clip_end = physics.CLIP[s.length_unit]
+    view = scene.view_settings
+    scene.display_settings.display_device = "sRGB"
+    view.view_transform = "AgX"
+    view.look = "None"
+    view.gamma = 1.0
+    view.exposure = physics.exposure_stops(s.ev)
+    return cam
+
+
+def apply_sun(context, s):
+    scene = context.scene
+    sun = next((o for o in scene.objects if o.type == "LIGHT" and o.data.type == "SUN"), None)
+    if sun is None:
+        data = bpy.data.lights.new("Sun", "SUN")
+        sun = bpy.data.objects.new("Sun", data)
+        scene.collection.objects.link(sun)
+        sun.rotation_euler = (math.radians(40.0), 0.0, math.radians(30.0))
+    _set_light(sun.data, physics.sun_strength(s.sun_lux), s.sun_kelvin)
+    sun.data.angle = physics.SUN_ANGLE
+    return sun
+
+
+def _set_light(light, energy, kelvin):
+    light.energy = energy
+    light.color = (1.0, 1.0, 1.0)
+    if hasattr(light, "use_temperature"):
+        light.use_temperature = True
+        light.temperature = kelvin
+    if hasattr(light, "exposure"):
+        light.exposure = 0.0
+    if hasattr(light, "normalize"):
+        light.normalize = True  # power stays the total, whatever the light's size
+
+
+def apply_lamp(light, s):
+    """Set a point, spot or area light from lumens. Returns its new power in W."""
+    if light.type == "SPOT":
+        watts = physics.light_power(s.lamp_lumens, "SPOT", light.spot_size, light.spot_blend)
+    else:
+        watts = physics.light_power(s.lamp_lumens, light.type)
+    _set_light(light, watts, s.lamp_kelvin)
+    return watts
+
+
+class REALWORLD_OT_apply_preset(bpy.types.Operator):
+    bl_idname = "real_world.apply_preset"
+    bl_label = "Apply preset"
+    bl_description = "Set units, camera, exposure and (for exterior) the sun from the chosen preset"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        s = _settings(context)
+        _, unit, (sensor, mm, f, shutter, iso, focus), sun = physics.PRESETS[s.preset]
+        s.length_unit, s.sensor, s.focal_mm, s.f_number, s.shutter, s.iso = unit, sensor, mm, f, shutter, iso
+        s.focus_m = focus
+        try:
+            apply_camera(context, s)
+        except ValueError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        apply_units(context.scene, unit)
+        if sun:
+            s.sun_lux, s.sun_kelvin = sun
+            apply_sun(context, s)
+        self.report({"INFO"}, f"{physics.PRESETS[s.preset][0]}: EV100 {s.ev:.1f}, exposure "
+                              f"{context.scene.view_settings.exposure:+.2f} stops")
+        return {"FINISHED"}
+
+
+class REALWORLD_OT_apply_units(bpy.types.Operator):
+    bl_idname = "real_world.apply_units"
+    bl_label = "Apply units"
+    bl_description = "Metric, scale 1.0, kg, seconds, Celsius; clip range to suit the unit"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        apply_units(context.scene, _settings(context).length_unit)
+        return {"FINISHED"}
+
+
+class REALWORLD_OT_apply_camera(bpy.types.Operator):
+    bl_idname = "real_world.apply_camera"
+    bl_label = "Apply camera and exposure"
+    bl_description = "Sensor, focal length and f-stop on the scene camera; exposure from f-stop, shutter and ISO"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        try:
+            apply_camera(context, _settings(context))
+        except ValueError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class REALWORLD_OT_apply_sun(bpy.types.Operator):
+    bl_idname = "real_world.apply_sun"
+    bl_label = "Add or update sun"
+    bl_description = "Sun strength from lux, colour from kelvin, and the real sun's 0.53 degree size"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        apply_sun(context, _settings(context))
+        return {"FINISHED"}
+
+
+class REALWORLD_OT_apply_lamps(bpy.types.Operator):
+    bl_idname = "real_world.apply_lamps"
+    bl_label = "Set selected lamps"
+    bl_description = "Power from lumens (allowing for spot cone size) and colour from kelvin, on selected lights"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        s = _settings(context)
+        done = 0
+        for obj in context.selected_objects:
+            if obj.type == "LIGHT" and obj.data.type in ("POINT", "SPOT", "AREA"):
+                apply_lamp(obj.data, s)
+                done += 1
+        if not done:
+            self.report({"WARNING"}, "Select at least one point, spot or area light (use Add or update sun for suns)")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Set {done} light(s) to {s.lamp_lumens:.0f} lm at {s.lamp_kelvin:.0f} K")
+        return {"FINISHED"}
+
+
+class REALWORLD_PT_panel(bpy.types.Panel):
+    bl_label = "Real World"
+    bl_idname = "REALWORLD_PT_panel"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Real World"
+
+    def draw(self, context):
+        s = _settings(context)
+        layout = self.layout
+        row = layout.row(align=True)
+        row.prop(s, "preset", text="")
+        row.operator("real_world.apply_preset", text="Apply")
+
+        box = layout.box()
+        box.label(text="Units (scale stays 1.0)", icon="DRIVER_DISTANCE")
+        box.prop(s, "length_unit")
+        box.operator("real_world.apply_units")
+
+        box = layout.box()
+        box.label(text="Camera and exposure", icon="CAMERA_DATA")
+        for name in ("sensor", "focal_mm", "f_number", "focus_m", "shutter", "iso"):
+            box.prop(s, name)
+        box.label(text=f"EV100 {s.ev:.1f}  ->  exposure {physics.exposure_stops(s.ev):+.2f} stops")
+        box.operator("real_world.apply_camera")
+
+        box = layout.box()
+        box.label(text="Lights", icon="LIGHT_SUN")
+        box.prop(s, "sun_lux")
+        box.prop(s, "sun_kelvin")
+        box.operator("real_world.apply_sun")
+        box.prop(s, "lamp_lumens")
+        box.prop(s, "lamp_kelvin")
+        box.operator("real_world.apply_lamps")
+
+
+CLASSES = (RealWorldSettings, REALWORLD_OT_apply_preset, REALWORLD_OT_apply_units, REALWORLD_OT_apply_camera,
+           REALWORLD_OT_apply_sun, REALWORLD_OT_apply_lamps, REALWORLD_PT_panel)
+
+
+def register():
+    for cls in CLASSES:
+        bpy.utils.register_class(cls)
+    bpy.types.Scene.real_world = PointerProperty(type=RealWorldSettings)
+
+
+def unregister():
+    del bpy.types.Scene.real_world
+    for cls in reversed(CLASSES):
+        bpy.utils.unregister_class(cls)

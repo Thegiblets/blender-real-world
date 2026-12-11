@@ -1,0 +1,32 @@
+# Changelog
+
+Forward only: entries are added, never edited or removed.
+
+## v0.1.0 (draft), 2026-12-11: first version
+
+### Good
+- A sidebar panel with three presets, plus separate buttons for units, camera and exposure, the sun, and lamps.
+- Scale always stays 1.0. Lights are set from lux and lumens, colour from kelvin, and exposure from f-stop, shutter and ISO.
+- 10 plain tests of the maths, a headless check of every button against Blender 5.3.1, and a Cycles render check that agrees with the maths within 0.1%.
+
+### Bad
+- No sky or world light, so sunny exteriors have black shadows until you add a sky.
+- Tested on 5.3.1 on Windows only.
+
+### Ugly
+- One of my own tests had the ISO rule backwards on the first run. The code was right; the test was fixed.
+
+## v0.1.1 (draft), 2026-12-11: outside cross-check
+
+### Good
+- Gemini CLI cross-check ([evidence](evidence/2026-12-11-gemini-crosscheck.md)). Its points were tested with measured renders rather than argued.
+  - Spot lights with Blender's default soft edge gave 7.8% too little light. Now made up for: measured 0.997.
+  - Depth of field was switched on without a focus distance. Each preset now sets one.
+  - A scene camera that isn't a camera is now refused with a clear message, not a crash.
+- New `tests/light_check.py`: point, spot and area lights each measured within 0.5% of the maths, and colour temperature shown not to change brightness.
+
+### Bad
+- Gemini said 683 lm/W was wrong for daylight. Measured, Blender's own sky works out at about 740 lm/W, so 683 stays, and the README now gives the measurement in place of my earlier unsupported claim that "Blender uses 683".
+
+### Ugly
+- Reordering the preset steps broke the camera clip range. The headless check caught it before commit.
