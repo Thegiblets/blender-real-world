@@ -43,3 +43,17 @@ Forward only: entries are added, never edited or removed.
 
 ### Ugly
 - Blender's own defaults write a 1 cm cube as 0.01, which slicers show as 0.01 mm. Measured, not assumed.
+
+## v0.3.0 (draft), 2026-12-11: printer bed and fit check (FDM)
+
+### Good
+- Pick a printer (9 FDM models, or a custom size). It shows the build volume as a wireframe in the scene, with the bed at Z = 0.
+- **Drop to bed** puts the selection on the bed, centred, keeping the objects' spacing, without changing the mesh.
+- **Check fit** measures the real geometry, modifiers included, and tries the model turned 90°. If it's too big, it says by how much on each axis.
+- STL export now warns if the exported model won't fit the chosen printer.
+
+### Bad
+- The fit check only turns by 90°, not diagonally. Printer sizes come from the makers' published figures.
+
+### Ugly
+- One of my own tests named the wrong orientation as the closer fit. The code was right; the test was fixed.

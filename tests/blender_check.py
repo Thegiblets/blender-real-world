@@ -136,6 +136,55 @@ def run():
     check("File > Export menu entry", any(getattr(f, "__name__", "") == "export_menu"
                                           for f in bpy.types.TOPBAR_MT_file_export._dyn_ui_initialize()), True)
 
+    print("-- printer bed and fit (FDM)")
+    s.printer = "BAMBU_A1"
+    for obj in list(scene.objects):
+        bpy.data.objects.remove(obj)
+    check("show bed", bpy.ops.real_world.show_bed(), {"FINISHED"})
+    bpy.ops.real_world.show_bed()
+    volumes = [o for o in scene.objects if o.name.startswith(real_world.VOLUME_NAME)]
+    check("one build volume after showing twice", len(volumes), 1)
+    check("volume width, m", volumes[0].dimensions.x, 0.256)
+    check("volume height, m", volumes[0].dimensions.z, 0.256)
+    check("volume isn't rendered", volumes[0].hide_render, True)
+    s.printer = "PRUSA_MK4"
+    bpy.ops.real_world.show_bed()
+    check("resized for MK4: depth, m", volumes[0].dimensions.y, 0.210)
+    s.printer = "BAMBU_A1"
+
+    bpy.ops.mesh.primitive_cube_add(size=0.05, location=(0.3, -0.2, 0.4), rotation=(0.0, 0.0, 0.5))
+    bpy.ops.mesh.primitive_cube_add(size=0.02, location=(0.36, -0.2, 0.37))
+    pair = [o for o in scene.objects if o.type == "MESH" and o.name != real_world.VOLUME_NAME]
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in pair:
+        o.select_set(True)
+    gap = pair[1].location - pair[0].location
+    check("drop to bed", bpy.ops.real_world.drop_to_bed(), {"FINISHED"})
+    low, high = real_world.extent_mm(bpy.context, pair)
+    check("lowest point on the bed, mm", float(low[2]), 0.0, tol=1e-3)
+    check("centred on x, mm", float(low[0] + high[0]), 0.0, tol=1e-3)
+    check("centred on y, mm", float(low[1] + high[1]), 0.0, tol=1e-3)
+    check("objects kept their spacing", (pair[1].location - pair[0].location - gap).length, 0.0, tol=1e-6)
+
+    fits, message = real_world.fit_report(bpy.context, s, pair)
+    check("small parts fit the A1", fits, True)
+    bpy.ops.mesh.primitive_cube_add(size=0.3, location=(0.0, 0.0, 0.15))
+    big = bpy.context.object
+    fits, message = real_world.fit_report(bpy.context, s, [big])
+    check("a 300 mm cube doesn't fit", fits, False)
+    check("and says by how much", "too tall by 44.0 mm" in message, True)
+    bpy.ops.mesh.primitive_cube_add(size=0.1)
+    with_mod = bpy.context.object
+    with_mod.modifiers.new("Wider", "SOLIDIFY")  # modifiers count in the size
+    mod_box = real_world.extent_mm(bpy.context, [with_mod])
+    check("modifiers count in the size", float((mod_box[1] - mod_box[0])[0]) > 100.0, True)
+
+    path = str(folder / "big.stl")
+    bpy.ops.object.select_all(action="DESELECT")
+    big.select_set(True)
+    check("export still works when too big", bpy.ops.real_world.export_stl(filepath=path, export_selected_objects=True),
+          {"FINISHED"})
+
     real_world.unregister()
     check("unregistered", hasattr(bpy.types.Scene, "real_world"), False)
 

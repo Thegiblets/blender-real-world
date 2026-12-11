@@ -1,8 +1,8 @@
 # Real World Setup for Blender
 
-A Blender 5.3 add-on that sets a scene up with real-world values: real units at true scale, a camera set like a real one, lights given in the numbers on a bulb's box or a light meter, and STL export where 1 cm arrives as 1 cm.
+A Blender 5.3 add-on that sets a scene up with real-world values: real units at true scale, a camera set like a real one, lights given in the numbers on a bulb's box or a light meter, STL export where 1 cm arrives as 1 cm, and your FDM printer's build volume in the scene.
 
-**Status:** v0.2.0 (draft). Tested on Blender 5.3.1 (Windows), headless, and cross-checked by an outside review ([evidence](evidence/2026-12-11-gemini-crosscheck.md)).
+**Status:** v0.3.0 (draft). Tested on Blender 5.3.1 (Windows), headless, and cross-checked by an outside review ([evidence](evidence/2026-12-11-gemini-crosscheck.md)).
 
 ## Install
 
@@ -13,7 +13,7 @@ A Blender 5.3 add-on that sets a scene up with real-world values: real units at 
    blender --command extension build --source-dir real_world --output-dir dist
    ```
 
-2. In Blender 5.3, open *Edit > Preferences > Add-ons*. Click the **drop-down arrow** at the top right of the list, choose **Install from Disk...**, and pick `dist/real_world_setup-0.2.0.zip`. Or drag the zip onto the Blender window.
+2. In Blender 5.3, open *Edit > Preferences > Add-ons*. Click the **drop-down arrow** at the top right of the list, choose **Install from Disk...**, and pick `dist/real_world_setup-0.3.0.zip`. Or drag the zip onto the Blender window.
 3. In the 3D viewport, press **N** to open the sidebar and choose the **Real World** tab.
 
 ## What it sets
@@ -26,7 +26,8 @@ A Blender 5.3 add-on that sets a scene up with real-world values: real units at 
 | **Sun** | Strength from **lux**, colour from **kelvin**, the real sun's 0.53 degree size | Clear midday about 100,000 lux, hazy 50,000, overcast 10,000, sunrise 400 |
 | **Lamps** | Power from **lumens**, colour from **kelvin**, on selected point, spot and area lights | 800 lm is about a 60 W incandescent bulb. Warm white 2700 K, neutral 4000 K, daylight 6500 K |
 
-| **STL export** | *File > Export > STL, real size (mm)*, or the panel's **STL (mm)** button. Writes the file in millimetres, then reads it back and reports the size a slicer will see. | A 1 cm cube is written as 10, which slicers and CAD read as 10 mm |
+| **Printer** | Pick your FDM printer, or enter a custom size. **Show build volume** draws it as a wireframe box with the bed at Z = 0. **Drop to bed** moves the selection so it sits on the bed, centred, without changing the sculpt. **Check fit** measures the selection, modifiers included, and says whether it fits, turned 90° if needed, or how much too big it is. | Bambu Lab A1, A1 mini, P1S / X1C; Prusa MK4 / MK4S, MINI+, CORE One; Creality Ender-3 / V3 SE, K1, K1 Max. An edge margin (3 mm by default) keeps room for a brim |
+| **STL export** | *File > Export > STL, real size (mm)*, or the panel's **STL (mm)** button. Writes the file in millimetres, then reads it back, reports the size a slicer will see, and warns if it won't fit your printer. | A 1 cm cube is written as 10, which slicers and CAD read as 10 mm |
 
 **Presets:** *Product (mm)*, 100 mm lens, f/11, 1/125, ISO 100. *Interior (m)*, 24 mm, f/5.6, 1/60, ISO 800. *Exterior, sunny (m)*, 35 mm, f/11, 1/250, ISO 100, with a 100,000 lux sun at 5500 K.
 
@@ -66,6 +67,9 @@ This add-on's export sets Blender's own STL exporter to `global_scale = 1000 x u
 - Shutter speed and ISO only set exposure. They don't change motion blur or noise.
 - Tested on Blender 5.3.1 only, so the manifest asks for 5.3 or later.
 - Undo puts the scene's units back, but not the viewport clip range. Blender keeps that with the screen, outside scene undo.
+- Printer sizes are the makers' published build volumes. Check yours against its spec sheet, or use Custom.
+- The fit check turns the model only by 90°. A long part might still fit diagonally.
+- Sizes are measured from the viewport's version of the model. With Multires, that's the viewport level, which can differ slightly from the render level the STL uses.
 - STL only, for now. OBJ, FBX, glTF and USD use Blender's own exporters and their own unit rules.
 - If a light has its own node tree, the strength in that tree multiplies the power set here.
 
@@ -78,7 +82,7 @@ blender --background --factory-startup --python tests/render_check.py
 blender --background --factory-startup --python tests/light_check.py
 ```
 
-The first runs without Blender: it checks the conversions against known reference points, and reading STL files back. The second registers the add-on, runs every button, and checks what Blender ends up holding. That includes exporting 1 cm cubes and measuring the STL files: 10 mm in binary and ASCII, and in a file with a different unit scale. The last two render in Cycles and compare what lands on a surface with the maths.
+The first runs without Blender: it checks the conversions against known reference points, and reading STL files back. The second registers the add-on, runs every button, and checks what Blender ends up holding. That includes exporting 1 cm cubes and measuring the STL files: 10 mm in binary and ASCII, and in a file with a different unit scale. It also checks the build volume, drop to bed and the fit check. The last two render in Cycles and compare what lands on a surface with the maths.
 
 ## Licence
 

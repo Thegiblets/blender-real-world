@@ -7,16 +7,20 @@ and lights and physics behave at real size; only the displayed unit changes.
 import math
 
 import bpy
+from mathutils import Vector
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
-from . import physics, stl
+from . import physics, printers, stl
 
 UNIT_ITEMS = [("MILLIMETERS", "Millimetres", "Small objects and products"),
               ("CENTIMETERS", "Centimetres", "Furniture and props"),
               ("METERS", "Metres", "Rooms, buildings, landscapes")]
 SENSOR_ITEMS = [(k, k.replace("_", " ").title(), f"{w} x {h} mm") for k, (w, h) in physics.SENSORS.items()]
 PRESET_ITEMS = [(k, v[0], "") for k, v in physics.PRESETS.items()]
+PRINTER_ITEMS = [(k, label, "" if size is None else " x ".join(f"{v:g}" for v in size) + " mm")
+                 for k, (label, size) in printers.PRINTERS.items()]
+VOLUME_NAME = "Build Volume"
 
 
 class RealWorldSettings(bpy.types.PropertyGroup):
@@ -37,6 +41,17 @@ class RealWorldSettings(bpy.types.PropertyGroup):
                                description="From the bulb's box: 800 lm is about a 60 W incandescent bulb")
     lamp_kelvin: FloatProperty(name="Lamp colour (K)", default=2700.0, min=1000.0, max=20000.0,
                                description="Warm white 2700, neutral 4000, daylight 6500")
+    printer: EnumProperty(name="Printer", items=PRINTER_ITEMS, default="BAMBU_A1")
+    bed_x: FloatProperty(name="Width (mm)", default=220.0, min=1.0, max=5000.0)
+    bed_y: FloatProperty(name="Depth (mm)", default=220.0, min=1.0, max=5000.0)
+    bed_z: FloatProperty(name="Height (mm)", default=250.0, min=1.0, max=5000.0)
+    bed_margin: FloatProperty(name="Edge margin (mm)", default=3.0, min=0.0, max=100.0,
+                              description="Room to keep clear at each edge, for brims and skirts")
+
+    @property
+    def bed_mm(self):
+        size = printers.PRINTERS[self.printer][1]
+        return size if size is not None else (self.bed_x, self.bed_y, self.bed_z)
 
     @property
     def ev(self):
@@ -217,6 +232,125 @@ class REALWORLD_OT_apply_lamps(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def mm_per_unit(scene):
+    return 1000.0 * scene.unit_settings.scale_length
+
+
+def printable(objects):
+    return [o for o in objects if o.type in ("MESH", "CURVE", "SURFACE", "META", "FONT") and o.name != VOLUME_NAME]
+
+
+def extent_mm(context, objects):
+    """(low, high) corners in mm of the objects' evaluated geometry, modifiers included."""
+    import numpy as np
+    depsgraph = context.evaluated_depsgraph_get()
+    lows, highs = [], []
+    for obj in objects:
+        evaluated = obj.evaluated_get(depsgraph)
+        mesh = evaluated.to_mesh()
+        try:
+            count = len(mesh.vertices)
+            if not count:
+                continue
+            co = np.empty(count * 3, dtype=np.float64)
+            mesh.vertices.foreach_get("co", co)
+            co = co.reshape(-1, 3) @ np.array(evaluated.matrix_world.to_3x3()).T + np.array(evaluated.matrix_world.translation)
+            lows.append(co.min(axis=0))
+            highs.append(co.max(axis=0))
+        finally:
+            evaluated.to_mesh_clear()
+    if not lows:
+        return None
+    scale = mm_per_unit(context.scene)
+    return np.min(lows, axis=0) * scale, np.max(highs, axis=0) * scale
+
+
+def build_volume(context, s):
+    """The wireframe build volume, centred on the origin with the bed at Z = 0. Made or resized."""
+    scene = context.scene
+    x, y, z = (v / mm_per_unit(scene) for v in s.bed_mm)
+    verts = [(sx * x / 2, sy * y / 2, sz * z) for sz in (0, 1) for sy in (-1, 1) for sx in (-1, 1)]
+    edges = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)]
+    obj = bpy.data.objects.get(VOLUME_NAME)
+    if obj is None or obj.type != "MESH":
+        obj = bpy.data.objects.new(VOLUME_NAME, bpy.data.meshes.new(VOLUME_NAME))
+        scene.collection.objects.link(obj)
+    old = obj.data
+    obj.data = bpy.data.meshes.new(VOLUME_NAME)
+    obj.data.from_pydata(verts, edges, [])
+    if old.users == 0:
+        bpy.data.meshes.remove(old)
+    obj.location, obj.rotation_euler, obj.scale = (0, 0, 0), (0, 0, 0), (1, 1, 1)
+    obj.display_type = "WIRE"
+    obj.hide_render = True
+    obj.hide_select = True
+    return obj
+
+
+def fit_report(context, s, objects):
+    """(fits, message) for these objects on the chosen printer."""
+    box = extent_mm(context, printable(objects))
+    if box is None:
+        return None, "Nothing printable selected"
+    size = tuple(float(v) for v in box[1] - box[0])
+    return printers.describe(size, s.bed_mm, s.bed_margin)
+
+
+class REALWORLD_OT_show_bed(bpy.types.Operator):
+    bl_idname = "real_world.show_bed"
+    bl_label = "Show build volume"
+    bl_description = "A wireframe box the size of your printer's build volume, with the bed at Z = 0"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        build_volume(context, _settings(context))
+        return {"FINISHED"}
+
+
+class REALWORLD_OT_drop_to_bed(bpy.types.Operator):
+    bl_idname = "real_world.drop_to_bed"
+    bl_label = "Drop to bed"
+    bl_description = "Move the selected objects together so they sit on Z = 0, centred on the bed. The sculpt isn't changed"
+    bl_options = {"REGISTER", "UNDO"}
+
+    centre: BoolProperty(name="Centre on bed", default=True)
+
+    def execute(self, context):
+        objects = printable(context.selected_objects)
+        box = extent_mm(context, objects)
+        if box is None:
+            self.report({"WARNING"}, "Select the objects to drop")
+            return {"CANCELLED"}
+        low, high = (v / mm_per_unit(context.scene) for v in box)
+        shift = [-(low[0] + high[0]) / 2 if self.centre else 0.0,
+                 -(low[1] + high[1]) / 2 if self.centre else 0.0, -low[2]]
+        moving = set(objects)
+        for obj in objects:
+            if obj.parent in moving:
+                continue  # children move with their parent
+            matrix = obj.matrix_world.copy()
+            matrix.translation += Vector(shift)
+            obj.matrix_world = matrix
+        fits, message = fit_report(context, _settings(context), objects)
+        self.report({"INFO"} if fits else {"WARNING"}, message)
+        return {"FINISHED"}
+
+
+class REALWORLD_OT_check_fit(bpy.types.Operator):
+    bl_idname = "real_world.check_fit"
+    bl_label = "Check fit"
+    bl_description = "Measure the selection, modifiers included, and check it fits the printer, turned 90 degrees if needed"
+    bl_options = {"REGISTER"}
+
+    def execute(self, context):
+        fits, message = fit_report(context, _settings(context), context.selected_objects)
+        if fits is None:
+            self.report({"WARNING"}, message)
+            return {"CANCELLED"}
+        self.report({"INFO"} if fits else {"WARNING"}, message)
+        return {"FINISHED"}
+
+
 class REALWORLD_OT_export_stl(bpy.types.Operator, ExportHelper):
     bl_idname = "real_world.export_stl"
     bl_label = "Export STL (mm)"
@@ -242,7 +376,13 @@ class REALWORLD_OT_export_stl(bpy.types.Operator, ExportHelper):
         except (OSError, ValueError) as exc:
             self.report({"WARNING"}, f"Exported, but couldn't read it back: {exc}")
             return {"FINISHED"}
-        self.report({"INFO"}, f"Exported in mm. A slicer will see {x:.2f} x {y:.2f} x {z:.2f} mm")
+        s = _settings(context)
+        fits, message = printers.describe((x, y, z), s.bed_mm, s.bed_margin)
+        if fits:
+            self.report({"INFO"}, f"Exported in mm. A slicer will see {x:.2f} x {y:.2f} x {z:.2f} mm, which fits "
+                                  f"the {printers.PRINTERS[s.printer][0]}")
+        else:
+            self.report({"WARNING"}, f"Exported in mm, but it won't fit the {printers.PRINTERS[s.printer][0]}: {message}")
         return {"FINISHED"}
 
 
@@ -286,12 +426,27 @@ class REALWORLD_PT_panel(bpy.types.Panel):
         box.operator("real_world.apply_lamps")
 
         box = layout.box()
+        box.label(text="Printer", icon="MOD_BUILD")
+        box.prop(s, "printer", text="")
+        if s.printer == "CUSTOM":
+            for name in ("bed_x", "bed_y", "bed_z"):
+                box.prop(s, name)
+        else:
+            box.label(text=" x ".join(f"{v:g}" for v in s.bed_mm) + " mm")
+        box.prop(s, "bed_margin")
+        box.operator("real_world.show_bed")
+        row = box.row(align=True)
+        row.operator("real_world.drop_to_bed")
+        row.operator("real_world.check_fit")
+
+        box = layout.box()
         box.label(text="Export at real size", icon="EXPORT")
         box.operator("real_world.export_stl", text="STL (mm)")
 
 
 CLASSES = (RealWorldSettings, REALWORLD_OT_apply_preset, REALWORLD_OT_apply_units, REALWORLD_OT_apply_camera,
-           REALWORLD_OT_apply_sun, REALWORLD_OT_apply_lamps, REALWORLD_OT_export_stl, REALWORLD_PT_panel)
+           REALWORLD_OT_apply_sun, REALWORLD_OT_apply_lamps, REALWORLD_OT_show_bed, REALWORLD_OT_drop_to_bed, REALWORLD_OT_check_fit,
+           REALWORLD_OT_export_stl, REALWORLD_PT_panel)
 
 
 def register():
