@@ -6,13 +6,15 @@ A Blender 5.3 add-on that sets a scene up with real-world values: real units at 
 
 ## Install
 
-Build the package, then in Blender go to *Edit > Preferences > Get Extensions > Install from Disk*:
+1. Build the package. It isn't committed, so build it from the repo folder (create `dist` first):
 
-```
-blender --command extension build --source-dir real_world --output-dir dist
-```
+   ```
+   mkdir dist
+   blender --command extension build --source-dir real_world --output-dir dist
+   ```
 
-Then open the sidebar in the 3D viewport (N) and choose the **Real World** tab.
+2. In Blender 5.3, open *Edit > Preferences > Add-ons*. Click the **drop-down arrow** at the top right of the list, choose **Install from Disk...**, and pick `dist/real_world_setup-0.1.1.zip`. Or drag the zip onto the Blender window.
+3. In the 3D viewport, press **N** to open the sidebar and choose the **Real World** tab.
 
 ## What it sets
 
