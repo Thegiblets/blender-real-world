@@ -2,7 +2,7 @@
 
 A Blender 5.3 add-on that sets a scene up with real-world values: real units at true scale, a camera set like a real one, lights given in the numbers on a bulb's box or a light meter, STL export where 1 cm arrives as 1 cm, your FDM printer's build volume in the scene, scaling a model to an exact print size, and checks before export.
 
-**Status:** v0.5.0 (draft). Tested on Blender 5.3.1 (Windows), headless, and cross-checked by an outside review ([evidence](evidence/2026-12-11-gemini-crosscheck.md)).
+**Status:** v0.5.0 (draft). Portfolio project, C1, verdict build, stop point 2026-12-18: see the [project record](docs/project-record.md). Tested on Blender 5.3.1 (Windows), headless, and cross-checked by an outside review ([evidence](evidence/2026-12-11-gemini-crosscheck.md)).
 
 ## Install
 

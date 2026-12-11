@@ -85,3 +85,14 @@ Forward only: entries are added, never edited or removed.
 
 ### Ugly
 - My first threshold for "faces with no area" was too strict and flagged the harmless pole slivers of a dense sphere. It's now effectively zero. Two of my own test bugs (bmesh indexing, a shell-quoting slip) cost two reruns.
+
+## v0.5.1 (draft), 2026-12-11: marked out
+
+### Good
+- [Project record](docs/project-record.md) signed: portfolio, C1, build, one week to 2026-12-18, £0.
+
+### Bad
+- Not yet printed. v1.0.0 needs a real part measured with calipers.
+
+### Ugly
+- Marked out after it was built, not before. The practice says questions first; this time the code came first.
