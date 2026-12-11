@@ -11,7 +11,9 @@ from mathutils import Matrix, Vector
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
-from . import physics, printers, sizing, stl
+import json
+
+from . import checks, physics, printers, sizing, stl
 
 UNIT_ITEMS = [("MILLIMETERS", "Millimetres", "Small objects and products"),
               ("CENTIMETERS", "Centimetres", "Furniture and props"),
@@ -59,6 +61,11 @@ class RealWorldSettings(bpy.types.PropertyGroup):
     real_size_m: FloatProperty(name="Real size (m)", default=1.8, min=0.001, max=100000.0,
                                description="How big the real thing is along that side, e.g. 1.8 for a person's height")
     mini_scale: EnumProperty(name="Scale", items=MINI_ITEMS, default="MINI_28")
+    limit_triangles: BoolProperty(name="Limit triangles", default=False,
+                                  description="Export a lighter copy: a Decimate modifier is added for the export "
+                                              "only, then removed. The sculpt isn't changed")
+    max_triangles: bpy.props.IntProperty(name="Max triangles", default=1000000, min=1000, max=100000000,
+                                         description="1,000,000 triangles is about a 48 MB binary STL")
     apply_scale: BoolProperty(name="Apply to mesh", default=False,
                               description="Bake the new size into the mesh, so object scale stays 1. "
                                           "Off: only the object's scale changes")
@@ -377,6 +384,83 @@ class REALWORLD_OT_check_fit(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def mesh_arrays(context, obj):
+    """World-space arrays of an object's evaluated mesh, modifiers included."""
+    import numpy as np
+    evaluated = obj.evaluated_get(context.evaluated_depsgraph_get())
+    mesh = evaluated.to_mesh()
+    try:
+        mesh.calc_loop_triangles()
+
+        def grab(items, attr, width, dtype):
+            data = np.empty(len(items) * width, dtype=dtype)
+            items.foreach_get(attr, data)
+            return data.reshape(-1, width) if width > 1 else data
+        verts = grab(mesh.vertices, "co", 3, np.float64)
+        m = evaluated.matrix_world
+        verts = verts @ np.array(m.to_3x3()).T + np.array(m.translation)
+        arrays = (verts, grab(mesh.edges, "vertices", 2, np.int64), grab(mesh.loops, "edge_index", 1, np.int64),
+                  grab(mesh.loop_triangles, "vertices", 3, np.int64), grab(mesh.polygons, "area", 1, np.float64))
+        # Face areas come in object space; scale them to world space (uniform scale assumed for areas).
+        scale = abs(m.to_3x3().determinant()) ** (2.0 / 3.0)
+        return arrays[:4] + (arrays[4] * scale,)
+    finally:
+        evaluated.to_mesh_clear()
+
+
+def run_checks(context, objects):
+    """[(name, results, problems)] for each printable object."""
+    out = []
+    for obj in printable(objects):
+        result = checks.analyse(*mesh_arrays(context, obj), mm_per_unit(context.scene))
+        out.append((obj.name, result, checks.problems(result)))
+    return out
+
+
+def export_objects(context, selected_only):
+    pool = context.selected_objects if selected_only else context.scene.objects
+    return [o for o in printable(pool) if o.visible_get()]
+
+
+def summary_lines(found, s):
+    """Lines for the panel: (ok, text)."""
+    lines = []
+    total = sum(r["triangles"] for _, r, _ in found)
+    for name, result, issues in found:
+        if issues:
+            lines += [(False, f"{name}: {issue}") for issue in issues]
+        else:
+            lines.append((True, f"{name}: watertight, {result['volume_mm3'] / 1000:.1f} cm3"))
+    size = checks.stl_bytes(total) / 1e6
+    lines.append((True, f"{total:,} triangles, about {size:.1f} MB as STL"))
+    if s.limit_triangles and total > s.max_triangles:
+        lines.append((True, f"Will export {s.max_triangles:,} triangles (about "
+                            f"{checks.stl_bytes(s.max_triangles) / 1e6:.1f} MB)"))
+    return lines
+
+
+class REALWORLD_OT_check_print(bpy.types.Operator):
+    bl_idname = "real_world.check_print"
+    bl_label = "Check before export"
+    bl_description = ("Holes, edges shared by 3+ faces, inside-out meshes, faces with no area, separate parts, "
+                      "triangle count and STL size, on what will be exported")
+    bl_options = {"REGISTER"}
+
+    selected_only: BoolProperty(name="Selected only", default=True)
+
+    def execute(self, context):
+        objects = export_objects(context, self.selected_only)
+        if not objects:
+            self.report({"WARNING"}, "Nothing printable to check" + (" in the selection" if self.selected_only else ""))
+            return {"CANCELLED"}
+        lines = summary_lines(run_checks(context, objects), _settings(context))
+        context.window_manager.real_world_checks = json.dumps(lines)
+        bad = sum(not ok for ok, _ in lines)
+        self.report({"WARNING"} if bad else {"INFO"},
+                    f"{bad} problem(s) found; see the panel" if bad else "Ready to print: no problems found")
+        return {"FINISHED"}
+
+
 def scale_to_target(context, s, objects):
     """Scale the objects together, uniformly, about their bottom centre. Returns the factor used."""
     objects = printable(objects)
@@ -437,10 +521,27 @@ class REALWORLD_OT_export_stl(bpy.types.Operator, ExportHelper):
     ascii_format: BoolProperty(name="ASCII", default=False, description="Text STL; bigger files")
 
     def execute(self, context):
+        s = _settings(context)
         scale = stl.mm_scale(context.scene.unit_settings.scale_length)
-        result = bpy.ops.wm.stl_export(filepath=self.filepath, global_scale=scale, use_scene_unit=False,
-                                       export_selected_objects=self.export_selected_objects,
-                                       apply_modifiers=self.apply_modifiers, ascii_format=self.ascii_format)
+        objects = export_objects(context, self.export_selected_objects)
+        found = run_checks(context, objects)
+        issues = [f"{name}: {i}" for name, _, problems in found for i in problems if "separate parts" not in i]
+        total = sum(r["triangles"] for _, r, _ in found)
+        added = []
+        if s.limit_triangles and total > s.max_triangles:
+            ratio = s.max_triangles / total
+            for obj in objects:
+                mod = obj.modifiers.new("Real World export limit", "DECIMATE")
+                mod.ratio = ratio
+                added.append((obj, mod))
+        try:
+            result = bpy.ops.wm.stl_export(filepath=self.filepath, global_scale=scale, use_scene_unit=False,
+                                           export_selected_objects=self.export_selected_objects,
+                                           apply_modifiers=self.apply_modifiers or bool(added),
+                                           ascii_format=self.ascii_format)
+        finally:
+            for obj, mod in added:
+                obj.modifiers.remove(mod)
         if result != {"FINISHED"}:
             self.report({"ERROR"}, "Blender's STL exporter didn't finish")
             return {"CANCELLED"}
@@ -449,9 +550,11 @@ class REALWORLD_OT_export_stl(bpy.types.Operator, ExportHelper):
         except (OSError, ValueError) as exc:
             self.report({"WARNING"}, f"Exported, but couldn't read it back: {exc}")
             return {"FINISHED"}
-        s = _settings(context)
         fits, message = printers.describe((x, y, z), s.bed_mm, s.bed_margin)
-        if fits:
+        if issues:
+            self.report({"WARNING"}, f"Exported, but {len(issues)} print problem(s): " + "; ".join(issues[:3])
+                        + (" ..." if len(issues) > 3 else "") + ". Run Check before export for the full list")
+        elif fits:
             self.report({"INFO"}, f"Exported in mm. A slicer will see {x:.2f} x {y:.2f} x {z:.2f} mm, which fits "
                                   f"the {printers.PRINTERS[s.printer][0]}")
         else:
@@ -531,23 +634,34 @@ class REALWORLD_PT_panel(bpy.types.Panel):
 
         box = layout.box()
         box.label(text="Export at real size", icon="EXPORT")
+        box.operator("real_world.check_print")
+        found = json.loads(context.window_manager.real_world_checks or "[]")
+        for ok, text in found:
+            box.label(text=text, icon="CHECKMARK" if ok else "ERROR")
+        row = box.row(align=True)
+        row.prop(s, "limit_triangles")
+        sub = row.row()
+        sub.enabled = s.limit_triangles
+        sub.prop(s, "max_triangles", text="")
         box.operator("real_world.export_stl", text="STL (mm)")
 
 
 CLASSES = (RealWorldSettings, REALWORLD_OT_apply_preset, REALWORLD_OT_apply_units, REALWORLD_OT_apply_camera,
            REALWORLD_OT_apply_sun, REALWORLD_OT_apply_lamps, REALWORLD_OT_show_bed, REALWORLD_OT_drop_to_bed, REALWORLD_OT_check_fit,
-           REALWORLD_OT_scale_to_target, REALWORLD_OT_export_stl, REALWORLD_PT_panel)
+           REALWORLD_OT_scale_to_target, REALWORLD_OT_check_print, REALWORLD_OT_export_stl, REALWORLD_PT_panel)
 
 
 def register():
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.real_world = PointerProperty(type=RealWorldSettings)
+    bpy.types.WindowManager.real_world_checks = StringProperty(options={"SKIP_SAVE"})
     bpy.types.TOPBAR_MT_file_export.append(export_menu)
 
 
 def unregister():
     bpy.types.TOPBAR_MT_file_export.remove(export_menu)
+    del bpy.types.WindowManager.real_world_checks
     del bpy.types.Scene.real_world
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)

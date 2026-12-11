@@ -71,3 +71,17 @@ Forward only: entries are added, never edited or removed.
 
 ### Ugly
 - Nothing new.
+
+## v0.5.0 (draft), 2026-12-11: checks before export
+
+### Good
+- **Check before export** lists, per object and in plain words: holes, edges shared by 3 or more faces, inside-out meshes, faces with no area, and separate parts. It also gives the triangle count, the exact STL size and the volume.
+- The STL export runs the same checks and warns, and can **limit triangles** with an export-only Decimate modifier. The sculpt isn't changed.
+- Fast enough for sculpts: 2.1 million triangles checked in 2.85 seconds, all in numpy.
+- Proved against Blender's own mesh tools. On a 1024-segment UV sphere the check found 1300 open edges, and bmesh agrees: Blender's primitive leaves seam vertices unmerged at that resolution.
+
+### Bad
+- No wall-thickness or overhang checks; the 3D-Print Toolbox extension covers those.
+
+### Ugly
+- My first threshold for "faces with no area" was too strict and flagged the harmless pole slivers of a dense sphere. It's now effectively zero. Two of my own test bugs (bmesh indexing, a shell-quoting slip) cost two reruns.

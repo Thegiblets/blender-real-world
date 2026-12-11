@@ -221,6 +221,62 @@ def run():
     bpy.ops.object.select_all(action="DESELECT")
     check("nothing selected is refused", bpy.ops.real_world.scale_to_target(), {"CANCELLED"})
 
+    print("-- checks before export")
+    import bmesh
+    for obj in list(scene.objects):
+        bpy.data.objects.remove(obj)
+
+    def make(name, edit=None, size=0.01):
+        mesh = bpy.data.meshes.new(name)
+        bm = bmesh.new()
+        bmesh.ops.create_cube(bm, size=size)
+        if edit:
+            edit(bm)
+        bm.to_mesh(mesh)
+        bm.free()
+        obj = bpy.data.objects.new(name, mesh)
+        scene.collection.objects.link(obj)
+        return obj
+
+    good = make("Good")
+    holed = make("Holed", lambda bm: bmesh.ops.delete(bm, geom=list(bm.faces)[:1], context="FACES_ONLY"))
+    flipped = make("Flipped", lambda bm: bmesh.ops.reverse_faces(bm, faces=bm.faces[:]))
+
+    def two(bm):
+        bmesh.ops.create_cube(bm, size=0.01, matrix=__import__("mathutils").Matrix.Translation((0.05, 0, 0)))
+    pair = make("Pair", two)
+    found = {name: (r, p) for name, r, p in real_world.run_checks(bpy.context, [good, holed, flipped, pair])}
+    check("good cube: no problems", found["Good"][1], [])
+    check("good cube: 1 cm3", found["Good"][0]["volume_mm3"], 1000.0, tol=1e-2)
+    check("holed: 4 open edges", found["Holed"][0]["holes"], 4)
+    check("flipped: inside out", found["Flipped"][0]["inside_out"], True)
+    check("pair: 2 parts", found["Pair"][0]["parts"], 2)
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in (good, holed):
+        o.select_set(True)
+    check("check operator", bpy.ops.real_world.check_print(), {"FINISHED"})
+    lines = __import__("json").loads(bpy.context.window_manager.real_world_checks)
+    check("panel shows the hole", any("Holed" in t and not ok for ok, t in lines), True)
+    check("panel shows the STL size", any("MB as STL" in t for ok, t in lines), True)
+
+    print("-- triangle-limited export")
+    for obj in list(scene.objects):
+        bpy.data.objects.remove(obj)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=256, ring_count=128, radius=0.05)
+    ball = bpy.context.object
+    faces_before = len(ball.data.polygons)
+    full = sum(r["triangles"] for _, r, _ in real_world.run_checks(bpy.context, [ball]))
+    s.limit_triangles, s.max_triangles = True, 5000
+    path = str(folder / "limited.stl")
+    check("export", bpy.ops.real_world.export_stl(filepath=path, export_selected_objects=True), {"FINISHED"})
+    written = (Path(path).stat().st_size - 84) // 50
+    check(f"triangles written ({full:,} before) at most 5,000 + 2%", written <= 5100, True)
+    check("and not far under", written >= 4500, True)
+    check("the sculpt isn't changed", len(ball.data.polygons), faces_before)
+    check("the export-only modifier is gone", len(ball.modifiers), 0)
+    check("still 100 mm across", stl.extent(path)[0], 100.0, tol=0.5)
+    s.limit_triangles = False
+
     real_world.unregister()
     check("unregistered", hasattr(bpy.types.Scene, "real_world"), False)
 
