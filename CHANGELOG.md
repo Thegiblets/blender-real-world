@@ -57,3 +57,17 @@ Forward only: entries are added, never edited or removed.
 
 ### Ugly
 - One of my own tests named the wrong orientation as the closer fit. The code was right; the test was fixed.
+
+## v0.4.0 (draft), 2026-12-11: scale to target size
+
+### Good
+- **Scale to target**: an exact size on any side or the longest side; a scale ratio of the real thing (1:6 to 1:72); or a 28 mm or 32 mm miniature.
+- Scales the whole selection together around its bottom centre, so it stays on the bed, then checks the fit on the chosen printer.
+- Changes only the object scale unless Apply to mesh is ticked.
+- Tested in Blender: 120 mm tall, 50 mm longest side, 1.8 m at 1:12 = 150 mm with scale applied, and a 28 mm miniature at 30.1 mm tall.
+
+### Bad
+- Miniature scale conventions vary between makers. The 93% eye-height rule is an average.
+
+### Ugly
+- Nothing new.

@@ -7,11 +7,11 @@ and lights and physics behave at real size; only the displayed unit changes.
 import math
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
-from . import physics, printers, stl
+from . import physics, printers, sizing, stl
 
 UNIT_ITEMS = [("MILLIMETERS", "Millimetres", "Small objects and products"),
               ("CENTIMETERS", "Centimetres", "Furniture and props"),
@@ -21,6 +21,13 @@ PRESET_ITEMS = [(k, v[0], "") for k, v in physics.PRESETS.items()]
 PRINTER_ITEMS = [(k, label, "" if size is None else " x ".join(f"{v:g}" for v in size) + " mm")
                  for k, (label, size) in printers.PRINTERS.items()]
 VOLUME_NAME = "Build Volume"
+SIZE_MODES = [("SIZE", "Exact size", "Set one side to an exact size in mm"),
+              ("RATIO", "Scale ratio", "1:N of the real thing, e.g. a 1.8 m person at 1:12"),
+              ("MINI", "Miniature", "Gaming scale: the figure's eyes at 28 or 32 mm")]
+AXIS_ITEMS = [("HEIGHT", "Height (Z)", ""), ("WIDTH", "Width (X)", ""), ("DEPTH", "Depth (Y)", ""),
+              ("LONGEST", "Longest side", "")]
+RATIO_ITEMS = [(k, f"1:{n}", "") for k, n in sizing.RATIOS.items()]
+MINI_ITEMS = [(k, label, f"Eyes at {mm:g} mm") for k, (label, mm) in sizing.MINI_SCALES.items()]
 
 
 class RealWorldSettings(bpy.types.PropertyGroup):
@@ -45,8 +52,27 @@ class RealWorldSettings(bpy.types.PropertyGroup):
     bed_x: FloatProperty(name="Width (mm)", default=220.0, min=1.0, max=5000.0)
     bed_y: FloatProperty(name="Depth (mm)", default=220.0, min=1.0, max=5000.0)
     bed_z: FloatProperty(name="Height (mm)", default=250.0, min=1.0, max=5000.0)
+    size_mode: EnumProperty(name="Size by", items=SIZE_MODES, default="SIZE")
+    size_axis: EnumProperty(name="Side", items=AXIS_ITEMS, default="HEIGHT")
+    target_mm: FloatProperty(name="Target (mm)", default=100.0, min=0.01, max=100000.0)
+    ratio: EnumProperty(name="Ratio", items=RATIO_ITEMS, default="R12")
+    real_size_m: FloatProperty(name="Real size (m)", default=1.8, min=0.001, max=100000.0,
+                               description="How big the real thing is along that side, e.g. 1.8 for a person's height")
+    mini_scale: EnumProperty(name="Scale", items=MINI_ITEMS, default="MINI_28")
+    apply_scale: BoolProperty(name="Apply to mesh", default=False,
+                              description="Bake the new size into the mesh, so object scale stays 1. "
+                                          "Off: only the object's scale changes")
     bed_margin: FloatProperty(name="Edge margin (mm)", default=3.0, min=0.0, max=100.0,
                               description="Room to keep clear at each edge, for brims and skirts")
+
+    @property
+    def size_target(self):
+        """(side, target mm) for the chosen size mode."""
+        if self.size_mode == "SIZE":
+            return self.size_axis, self.target_mm
+        if self.size_mode == "RATIO":
+            return self.size_axis, sizing.from_ratio(self.real_size_m, sizing.RATIOS[self.ratio])
+        return "HEIGHT", sizing.figure_height(sizing.MINI_SCALES[self.mini_scale][1])
 
     @property
     def bed_mm(self):
@@ -351,6 +377,53 @@ class REALWORLD_OT_check_fit(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def scale_to_target(context, s, objects):
+    """Scale the objects together, uniformly, about their bottom centre. Returns the factor used."""
+    objects = printable(objects)
+    box = extent_mm(context, objects)
+    if box is None:
+        raise ValueError("Select the objects to scale")
+    side, target = s.size_target
+    k = sizing.factor(sizing.measured(tuple(float(v) for v in box[1] - box[0]), side), target)
+    low, high = (v / mm_per_unit(context.scene) for v in box)
+    pivot = Vector(((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2]))
+    about = Matrix.Translation(pivot) @ Matrix.Scale(k, 4) @ Matrix.Translation(-pivot)
+    chosen = set(objects)
+    for obj in objects:
+        if obj.parent not in chosen:  # children scale with their parent
+            obj.matrix_world = about @ obj.matrix_world
+    if s.apply_scale:
+        context.view_layer.update()
+        shared = [o.name for o in objects if o.data is not None and o.data.users > 1]
+        if shared:
+            raise ValueError("Scaled, but not applied: these share mesh data with other objects: " + ", ".join(shared))
+        with context.temp_override(selected_editable_objects=objects, active_object=objects[0],
+                                   object=objects[0], selected_objects=objects):
+            bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    return k
+
+
+class REALWORLD_OT_scale_to_target(bpy.types.Operator):
+    bl_idname = "real_world.scale_to_target"
+    bl_label = "Scale to target"
+    bl_description = "Scale the selection together so the chosen side is the target size; it stays on the bed"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        s = _settings(context)
+        if context.mode != "OBJECT":
+            self.report({"WARNING"}, "Switch to Object Mode first (Tab or Ctrl+Tab)")
+            return {"CANCELLED"}
+        try:
+            k = scale_to_target(context, s, context.selected_objects)
+        except ValueError as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+        fits, message = fit_report(context, s, context.selected_objects)
+        self.report({"INFO"} if fits else {"WARNING"}, f"Scaled by {k:.4g}. {message}")
+        return {"FINISHED"}
+
+
 class REALWORLD_OT_export_stl(bpy.types.Operator, ExportHelper):
     bl_idname = "real_world.export_stl"
     bl_label = "Export STL (mm)"
@@ -440,13 +513,30 @@ class REALWORLD_PT_panel(bpy.types.Panel):
         row.operator("real_world.check_fit")
 
         box = layout.box()
+        box.label(text="Scale to target size", icon="FULLSCREEN_ENTER")
+        box.prop(s, "size_mode", text="")
+        if s.size_mode == "SIZE":
+            box.prop(s, "size_axis")
+            box.prop(s, "target_mm")
+        elif s.size_mode == "RATIO":
+            box.prop(s, "ratio")
+            box.prop(s, "size_axis")
+            box.prop(s, "real_size_m")
+        else:
+            box.prop(s, "mini_scale")
+        side, target = s.size_target
+        box.label(text=f"{dict((k, n) for k, n, _ in AXIS_ITEMS)[side]} -> {target:.2f} mm")
+        box.prop(s, "apply_scale")
+        box.operator("real_world.scale_to_target")
+
+        box = layout.box()
         box.label(text="Export at real size", icon="EXPORT")
         box.operator("real_world.export_stl", text="STL (mm)")
 
 
 CLASSES = (RealWorldSettings, REALWORLD_OT_apply_preset, REALWORLD_OT_apply_units, REALWORLD_OT_apply_camera,
            REALWORLD_OT_apply_sun, REALWORLD_OT_apply_lamps, REALWORLD_OT_show_bed, REALWORLD_OT_drop_to_bed, REALWORLD_OT_check_fit,
-           REALWORLD_OT_export_stl, REALWORLD_PT_panel)
+           REALWORLD_OT_scale_to_target, REALWORLD_OT_export_stl, REALWORLD_PT_panel)
 
 
 def register():

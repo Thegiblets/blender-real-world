@@ -185,6 +185,42 @@ def run():
     check("export still works when too big", bpy.ops.real_world.export_stl(filepath=path, export_selected_objects=True),
           {"FINISHED"})
 
+    print("-- scale to target size")
+    for obj in list(scene.objects):
+        bpy.data.objects.remove(obj)
+    bpy.ops.mesh.primitive_cube_add(size=0.04, location=(0.2, 0.1, 0.5))  # 40 mm cube
+    a = bpy.context.object
+    bpy.ops.mesh.primitive_cube_add(size=0.02, location=(0.25, 0.1, 0.49))  # 20 mm cube beside it
+    b = bpy.context.object
+    bpy.ops.object.select_all(action="DESELECT")
+    a.select_set(True)
+    b.select_set(True)
+    before = real_world.extent_mm(bpy.context, [a, b])
+    s.size_mode, s.size_axis, s.target_mm, s.apply_scale = "SIZE", "HEIGHT", 120.0, False
+    check("scale to 120 mm tall", bpy.ops.real_world.scale_to_target(), {"FINISHED"})
+    low, high = real_world.extent_mm(bpy.context, [a, b])
+    check("height, mm", float(high[2] - low[2]), 120.0, tol=1e-3)
+    check("stays at the same base height, mm", float(low[2]), float(before[0][2]), tol=1e-3)
+    check("only object scale changed", a.scale.x, 3.0, tol=1e-6)
+    s.size_axis, s.target_mm = "LONGEST", 50.0
+    bpy.ops.real_world.scale_to_target()
+    low, high = real_world.extent_mm(bpy.context, [a, b])
+    check("longest side, mm", float(max(high - low)), 50.0, tol=1e-3)
+
+    s.size_mode, s.ratio, s.size_axis, s.real_size_m, s.apply_scale = "RATIO", "R12", "HEIGHT", 1.8, True
+    bpy.ops.real_world.scale_to_target()
+    low, high = real_world.extent_mm(bpy.context, [a, b])
+    check("1.8 m at 1:12 is 150 mm tall", float(high[2] - low[2]), 150.0, tol=1e-3)
+    check("applied: object scale back to 1", a.scale.x, 1.0, tol=1e-6)
+
+    s.size_mode, s.mini_scale, s.apply_scale = "MINI", "MINI_28", False
+    bpy.ops.real_world.scale_to_target()
+    low, high = real_world.extent_mm(bpy.context, [a, b])
+    check("28 mm miniature: eyes at 28 mm, so 30.1 mm tall", float(high[2] - low[2]), 28.0 / 0.93, tol=1e-3)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    check("nothing selected is refused", bpy.ops.real_world.scale_to_target(), {"CANCELLED"})
+
     real_world.unregister()
     check("unregistered", hasattr(bpy.types.Scene, "real_world"), False)
 
