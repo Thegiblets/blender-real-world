@@ -106,6 +106,36 @@ def run():
     bpy.ops.real_world.apply_camera()
     check("camera made", scene.camera is not None, True)
 
+    print("-- STL export: 1 cm arrives as 10 mm")
+    import tempfile
+    from real_world import stl
+    folder = Path(tempfile.mkdtemp())
+    for obj in list(scene.objects):
+        bpy.data.objects.remove(obj)
+    bpy.ops.mesh.primitive_cube_add(size=0.01)  # 1 cm at scale 1.0
+    cube = bpy.context.object
+    bpy.ops.mesh.primitive_cube_add(size=0.02, location=(1.0, 0.0, 0.0))  # a 2 cm cube, 1 m away
+    bpy.ops.object.select_all(action="DESELECT")
+    cube.select_set(True)
+    for ascii_format in (False, True):
+        path = str(folder / f"cube_{ascii_format}.stl")
+        check("export", bpy.ops.real_world.export_stl(filepath=path, export_selected_objects=True,
+                                                      ascii_format=ascii_format), {"FINISHED"})
+        check(f"1 cm cube, ascii={ascii_format}, x in mm", stl.extent(path)[0], 10.0)
+    path = str(folder / "both.stl")
+    bpy.ops.real_world.export_stl(filepath=path)
+    check("both cubes: 1 m + 1.5 cm across, in mm", stl.extent(path)[0], 1015.0, tol=1e-2)
+    scene.unit_settings.scale_length = 0.01  # someone else's file: 1 Blender unit is 1 cm
+    for obj in list(scene.objects):
+        bpy.data.objects.remove(obj)
+    bpy.ops.mesh.primitive_cube_add(size=1.0)
+    path = str(folder / "cm_scene.stl")
+    bpy.ops.real_world.export_stl(filepath=path)
+    check("1 cm cube in a scale-0.01 file, in mm", stl.extent(path)[0], 10.0)
+    scene.unit_settings.scale_length = 1.0
+    check("File > Export menu entry", any(getattr(f, "__name__", "") == "export_menu"
+                                          for f in bpy.types.TOPBAR_MT_file_export._dyn_ui_initialize()), True)
+
     real_world.unregister()
     check("unregistered", hasattr(bpy.types.Scene, "real_world"), False)
 

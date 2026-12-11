@@ -30,3 +30,16 @@ Forward only: entries are added, never edited or removed.
 
 ### Ugly
 - Reordering the preset steps broke the camera clip range. The headless check caught it before commit.
+
+## v0.2.0 (draft), 2026-12-11: true-size STL export
+
+### Good
+- *File > Export > STL, real size (mm)*, plus a panel button. A 1 cm cube is written as 10, which slicers and CAD read as 10 mm. That holds whatever the file's unit scale.
+- After export, it reads the file back and reports the size a slicer will see.
+- Tested by exporting 1 cm cubes in binary and ASCII, with selected objects only, in a scale-0.01 file, and by measuring the files.
+
+### Bad
+- STL only. OBJ, FBX, glTF and USD aren't covered yet.
+
+### Ugly
+- Blender's own defaults write a 1 cm cube as 0.01, which slicers show as 0.01 mm. Measured, not assumed.

@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 
 id = "real_world_setup"
-version = "0.1.1"
+version = "0.2.0"
 name = "Real World Setup"
-tagline = "Real units, camera settings and light values in one click"
+tagline = "Real units, camera, light values and true-size STL export"
 maintainer = "James Gilbert"
 type = "add-on"
 website = "https://github.com/Thegiblets/blender-real-world"

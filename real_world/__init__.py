@@ -7,9 +7,10 @@ and lights and physics behave at real size; only the displayed unit changes.
 import math
 
 import bpy
-from bpy.props import EnumProperty, FloatProperty, PointerProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
+from bpy_extras.io_utils import ExportHelper
 
-from . import physics
+from . import physics, stl
 
 UNIT_ITEMS = [("MILLIMETERS", "Millimetres", "Small objects and products"),
               ("CENTIMETERS", "Centimetres", "Furniture and props"),
@@ -216,6 +217,39 @@ class REALWORLD_OT_apply_lamps(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class REALWORLD_OT_export_stl(bpy.types.Operator, ExportHelper):
+    bl_idname = "real_world.export_stl"
+    bl_label = "Export STL (mm)"
+    bl_description = "STL in millimetres, as slicers and CAD expect: a 1 cm cube is written as 10"
+    bl_options = {"REGISTER"}
+
+    filename_ext = ".stl"
+    filter_glob: StringProperty(default="*.stl", options={"HIDDEN"})
+    export_selected_objects: BoolProperty(name="Selected only", default=False)
+    apply_modifiers: BoolProperty(name="Apply modifiers", default=True)
+    ascii_format: BoolProperty(name="ASCII", default=False, description="Text STL; bigger files")
+
+    def execute(self, context):
+        scale = stl.mm_scale(context.scene.unit_settings.scale_length)
+        result = bpy.ops.wm.stl_export(filepath=self.filepath, global_scale=scale, use_scene_unit=False,
+                                       export_selected_objects=self.export_selected_objects,
+                                       apply_modifiers=self.apply_modifiers, ascii_format=self.ascii_format)
+        if result != {"FINISHED"}:
+            self.report({"ERROR"}, "Blender's STL exporter didn't finish")
+            return {"CANCELLED"}
+        try:
+            x, y, z = stl.extent(self.filepath)
+        except (OSError, ValueError) as exc:
+            self.report({"WARNING"}, f"Exported, but couldn't read it back: {exc}")
+            return {"FINISHED"}
+        self.report({"INFO"}, f"Exported in mm. A slicer will see {x:.2f} x {y:.2f} x {z:.2f} mm")
+        return {"FINISHED"}
+
+
+def export_menu(self, _context):
+    self.layout.operator(REALWORLD_OT_export_stl.bl_idname, text="STL, real size (mm)")
+
+
 class REALWORLD_PT_panel(bpy.types.Panel):
     bl_label = "Real World"
     bl_idname = "REALWORLD_PT_panel"
@@ -251,18 +285,24 @@ class REALWORLD_PT_panel(bpy.types.Panel):
         box.prop(s, "lamp_kelvin")
         box.operator("real_world.apply_lamps")
 
+        box = layout.box()
+        box.label(text="Export at real size", icon="EXPORT")
+        box.operator("real_world.export_stl", text="STL (mm)")
+
 
 CLASSES = (RealWorldSettings, REALWORLD_OT_apply_preset, REALWORLD_OT_apply_units, REALWORLD_OT_apply_camera,
-           REALWORLD_OT_apply_sun, REALWORLD_OT_apply_lamps, REALWORLD_PT_panel)
+           REALWORLD_OT_apply_sun, REALWORLD_OT_apply_lamps, REALWORLD_OT_export_stl, REALWORLD_PT_panel)
 
 
 def register():
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.real_world = PointerProperty(type=RealWorldSettings)
+    bpy.types.TOPBAR_MT_file_export.append(export_menu)
 
 
 def unregister():
+    bpy.types.TOPBAR_MT_file_export.remove(export_menu)
     del bpy.types.Scene.real_world
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)

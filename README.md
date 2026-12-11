@@ -1,8 +1,8 @@
 # Real World Setup for Blender
 
-A Blender 5.3 add-on that sets a scene up with real-world values: real units at true scale, a camera set like a real one, and lights given in the numbers on a bulb's box or a light meter.
+A Blender 5.3 add-on that sets a scene up with real-world values: real units at true scale, a camera set like a real one, lights given in the numbers on a bulb's box or a light meter, and STL export where 1 cm arrives as 1 cm.
 
-**Status:** v0.1.1 (draft). Tested on Blender 5.3.1 (Windows), headless, and cross-checked by an outside review ([evidence](evidence/2026-12-11-gemini-crosscheck.md)).
+**Status:** v0.2.0 (draft). Tested on Blender 5.3.1 (Windows), headless, and cross-checked by an outside review ([evidence](evidence/2026-12-11-gemini-crosscheck.md)).
 
 ## Install
 
@@ -13,7 +13,7 @@ A Blender 5.3 add-on that sets a scene up with real-world values: real units at 
    blender --command extension build --source-dir real_world --output-dir dist
    ```
 
-2. In Blender 5.3, open *Edit > Preferences > Add-ons*. Click the **drop-down arrow** at the top right of the list, choose **Install from Disk...**, and pick `dist/real_world_setup-0.1.1.zip`. Or drag the zip onto the Blender window.
+2. In Blender 5.3, open *Edit > Preferences > Add-ons*. Click the **drop-down arrow** at the top right of the list, choose **Install from Disk...**, and pick `dist/real_world_setup-0.2.0.zip`. Or drag the zip onto the Blender window.
 3. In the 3D viewport, press **N** to open the sidebar and choose the **Real World** tab.
 
 ## What it sets
@@ -25,6 +25,8 @@ A Blender 5.3 add-on that sets a scene up with real-world values: real units at 
 | **Exposure** | AgX view, sRGB display, and exposure worked out from f-stop, shutter and ISO | The exposure a light meter would pick for that camera setting |
 | **Sun** | Strength from **lux**, colour from **kelvin**, the real sun's 0.53 degree size | Clear midday about 100,000 lux, hazy 50,000, overcast 10,000, sunrise 400 |
 | **Lamps** | Power from **lumens**, colour from **kelvin**, on selected point, spot and area lights | 800 lm is about a 60 W incandescent bulb. Warm white 2700 K, neutral 4000 K, daylight 6500 K |
+
+| **STL export** | *File > Export > STL, real size (mm)*, or the panel's **STL (mm)** button. Writes the file in millimetres, then reads it back and reports the size a slicer will see. | A 1 cm cube is written as 10, which slicers and CAD read as 10 mm |
 
 **Presets:** *Product (mm)*, 100 mm lens, f/11, 1/125, ISO 100. *Interior (m)*, 24 mm, f/5.6, 1/60, ISO 800. *Exterior, sunny (m)*, 35 mm, f/11, 1/250, ISO 100, with a 100,000 lux sun at 5500 K.
 
@@ -51,6 +53,12 @@ All in [real_world/physics.py](real_world/physics.py), with no Blender code in i
 
   Colour temperature (2700, 5500 and 6500 K) doesn't change brightness (1.000).
 
+## Why STL needs its own export
+
+STL files hold bare numbers with no unit, and slicers (Cura, PrusaSlicer, Bambu Studio) and CAD read them as millimetres. Blender writes its own units, metres at scale 1.0. Measured on 5.3.1, a 1 cm cube is written as **0.01** with Blender's STL defaults, so a slicer shows it as 0.01 mm. The *Scene Unit* option doesn't help: it applies the unit scale, which is also in metres.
+
+This add-on's export sets Blender's own STL exporter to `global_scale = 1000 x unit scale`, so the numbers are millimetres whatever the file's unit scale. Object scale, rotation and modifiers are baked in, as with Blender's exporter.
+
 ## Limits
 
 - No sky or world lighting yet: a sunny exterior gets the sun, but not the blue sky's extra light, so shadows render black. Add a sky yourself.
@@ -58,6 +66,7 @@ All in [real_world/physics.py](real_world/physics.py), with no Blender code in i
 - Shutter speed and ISO only set exposure. They don't change motion blur or noise.
 - Tested on Blender 5.3.1 only, so the manifest asks for 5.3 or later.
 - Undo puts the scene's units back, but not the viewport clip range. Blender keeps that with the screen, outside scene undo.
+- STL only, for now. OBJ, FBX, glTF and USD use Blender's own exporters and their own unit rules.
 - If a light has its own node tree, the strength in that tree multiplies the power set here.
 
 ## Test it
@@ -69,7 +78,7 @@ blender --background --factory-startup --python tests/render_check.py
 blender --background --factory-startup --python tests/light_check.py
 ```
 
-The first runs without Blender: it checks the conversions against known reference points. The second registers the add-on, runs every button, and checks what Blender ends up holding. The last two render in Cycles and compare what lands on a surface with the maths.
+The first runs without Blender: it checks the conversions against known reference points, and reading STL files back. The second registers the add-on, runs every button, and checks what Blender ends up holding. That includes exporting 1 cm cubes and measuring the STL files: 10 mm in binary and ASCII, and in a file with a different unit scale. The last two render in Cycles and compare what lands on a surface with the maths.
 
 ## Licence
 
