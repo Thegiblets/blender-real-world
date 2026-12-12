@@ -96,3 +96,16 @@ Forward only: entries are added, never edited or removed.
 
 ### Ugly
 - Marked out after it was built, not before. The practice says questions first; this time the code came first.
+
+## v0.6.0 (draft), 2026-12-12: 20 mm test cube
+
+### Good
+- **Add 20 mm test cube**: an exact 20 mm cube on the bed, selected and ready to export.
+- Tested: it exports at exactly 20.00 mm on all three axes, is watertight at 8,000 mm³, and stays right in a file where 1 Blender unit is 1 mm.
+- [evidence/print-test.md](evidence/print-test.md): the steps for the v1.0.0 print test, a pass rule (±0.2 mm), and a results table.
+
+### Bad
+- The cube has no X/Y/Z letters, so after printing, measure all three sides. Keep track of which side was Z (the height).
+
+### Ugly
+- The test needs a real printer and calipers, so it can't be automated here. The result has to come from you.

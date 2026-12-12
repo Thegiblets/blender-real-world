@@ -23,6 +23,8 @@ PRESET_ITEMS = [(k, v[0], "") for k, v in physics.PRESETS.items()]
 PRINTER_ITEMS = [(k, label, "" if size is None else " x ".join(f"{v:g}" for v in size) + " mm")
                  for k, (label, size) in printers.PRINTERS.items()]
 VOLUME_NAME = "Build Volume"
+TEST_CUBE_MM = 20.0
+TEST_CUBE_NAME = "Test Cube 20 mm"
 SIZE_MODES = [("SIZE", "Exact size", "Set one side to an exact size in mm"),
               ("RATIO", "Scale ratio", "1:N of the real thing, e.g. a 1.8 m person at 1:12"),
               ("MINI", "Miniature", "Gaming scale: the figure's eyes at 28 or 32 mm")]
@@ -439,6 +441,41 @@ def summary_lines(found, s):
     return lines
 
 
+def add_test_cube(context):
+    """An exact 20 mm cube, sitting on the bed at the origin, selected and active."""
+    scene = context.scene
+    side = TEST_CUBE_MM / mm_per_unit(scene)
+    h = side / 2
+    verts = [(x, y, z) for z in (0.0, side) for y in (-h, h) for x in (-h, h)]
+    faces = [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)]
+    mesh = bpy.data.meshes.new(TEST_CUBE_NAME)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    obj = bpy.data.objects.new(TEST_CUBE_NAME, mesh)
+    scene.collection.objects.link(obj)
+    for other in context.selected_objects:
+        other.select_set(False)
+    obj.select_set(True)
+    context.view_layer.objects.active = obj
+    return obj
+
+
+class REALWORLD_OT_add_test_cube(bpy.types.Operator):
+    bl_idname = "real_world.add_test_cube"
+    bl_label = "Add 20 mm test cube"
+    bl_description = "An exact 20 mm cube on the bed. Export it with STL (mm), print it, and measure it with calipers"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        if context.mode != "OBJECT":
+            self.report({"WARNING"}, "Switch to Object Mode first (Tab or Ctrl+Tab)")
+            return {"CANCELLED"}
+        add_test_cube(context)
+        self.report({"INFO"}, "20 mm test cube added and selected. Export it with STL (mm), Selected only, "
+                              "then print it and measure each side")
+        return {"FINISHED"}
+
+
 class REALWORLD_OT_check_print(bpy.types.Operator):
     bl_idname = "real_world.check_print"
     bl_label = "Check before export"
@@ -634,6 +671,7 @@ class REALWORLD_PT_panel(bpy.types.Panel):
 
         box = layout.box()
         box.label(text="Export at real size", icon="EXPORT")
+        box.operator("real_world.add_test_cube", icon="CUBE")
         box.operator("real_world.check_print")
         found = json.loads(context.window_manager.real_world_checks or "[]")
         for ok, text in found:
@@ -648,7 +686,8 @@ class REALWORLD_PT_panel(bpy.types.Panel):
 
 CLASSES = (RealWorldSettings, REALWORLD_OT_apply_preset, REALWORLD_OT_apply_units, REALWORLD_OT_apply_camera,
            REALWORLD_OT_apply_sun, REALWORLD_OT_apply_lamps, REALWORLD_OT_show_bed, REALWORLD_OT_drop_to_bed, REALWORLD_OT_check_fit,
-           REALWORLD_OT_scale_to_target, REALWORLD_OT_check_print, REALWORLD_OT_export_stl, REALWORLD_PT_panel)
+           REALWORLD_OT_scale_to_target, REALWORLD_OT_add_test_cube, REALWORLD_OT_check_print,
+           REALWORLD_OT_export_stl, REALWORLD_PT_panel)
 
 
 def register():

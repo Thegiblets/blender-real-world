@@ -23,7 +23,7 @@ Mark It Out v0.2, section 8. 2026-12-11.
 ## Scope of the first version
 
 - **In (built, v0.5.0):** units at scale 1.0; camera and exposure from f-stop, shutter and ISO; sun from lux and lamps from lumens; STL export in mm with a size readback; FDM printer build volume, drop to bed and fit check; scale to target size (mm, 1:N, 28/32 mm miniatures); checks before export and a triangle-limited export.
-- **Still to do for v1.0.0:** a real print. Export a test part (a 20 mm calibration cube and a scaled sculpt), print it, measure it with calipers, and record the result as evidence.
+- **Still to do for v1.0.0:** a real print. Use **Add 20 mm test cube**, export it, print it, measure it with calipers, and fill in [evidence/print-test.md](../evidence/print-test.md). Then do the same with a scaled sculpt.
 - **Later:** a sky and world light for exteriors; OBJ, FBX, glTF and USD export at real size; resin (MSLA) printers and hollowing.
 
 ## Clashes

@@ -277,6 +277,25 @@ def run():
     check("still 100 mm across", stl.extent(path)[0], 100.0, tol=0.5)
     s.limit_triangles = False
 
+    print("-- 20 mm test cube")
+    for obj in list(scene.objects):
+        bpy.data.objects.remove(obj)
+    for scale_length in (1.0, 0.001):  # metres, and a file where 1 Blender unit is 1 mm
+        scene.unit_settings.scale_length = scale_length
+        check("add test cube", bpy.ops.real_world.add_test_cube(), {"FINISHED"})
+        cube = bpy.context.active_object
+        low, high = real_world.extent_mm(bpy.context, [cube])
+        check(f"sits on the bed (scale {scale_length})", float(low[2]), 0.0, tol=1e-6)
+        name, result, issues = real_world.run_checks(bpy.context, [cube])[0]
+        check(f"watertight, no problems (scale {scale_length})", issues, [])
+        check(f"volume 8000 mm3 (scale {scale_length})", result["volume_mm3"], 8000.0, tol=1e-2)
+        path = str(folder / f"test_cube_{scale_length}.stl")
+        bpy.ops.real_world.export_stl(filepath=path, export_selected_objects=True)
+        for axis, size in zip("xyz", stl.extent(path)):
+            check(f"STL {axis} = 20.00 mm (scale {scale_length})", size, 20.0, tol=1e-4)
+        bpy.data.objects.remove(cube)
+    scene.unit_settings.scale_length = 1.0
+
     real_world.unregister()
     check("unregistered", hasattr(bpy.types.Scene, "real_world"), False)
 
